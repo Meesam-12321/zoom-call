@@ -17,7 +17,7 @@ const stem = (filename) => filename.replace(/\.[^.]+$/, '');
 const today = () => new Date().toISOString().slice(0, 10);
 const counted = (n, one, many) => `${fmt.num(n)} ${n === 1 ? one : many}`;
 
-export async function render(root, params, ctx, isCurrent) {
+export async function render(root, params, ctx) {
   if (!ctx.isAdmin) {
     root.replaceChildren(h('div', { class: 'alert' }, 'Only admins can import leads.'));
     return;
@@ -38,11 +38,11 @@ export async function render(root, params, ctx, isCurrent) {
   const setHead = (title, subtitle) => head.replaceChildren(pageHead(title, subtitle));
 
   root.replaceChildren(head, steps, body);
-  await showStart();
+  showStart();
 
   // ---------- step 1: choose a sheet
 
-  async function showStart() {
+  function showStart() {
     setHead('Import & sync', 'Drop your sheet. New leads are added. Leads already in the CRM are flagged as duplicates instead of being added twice, and nothing your callers entered is overwritten.');
     setStep(0);
     upload = report = source = null;
@@ -87,22 +87,25 @@ export async function render(root, params, ctx, isCurrent) {
     choose,
     input);
 
-    const sheets = await listSheets();
-    const statuses = await Promise.all(sheets.map(hasChanged));
-    if (!isCurrent()) return;
-
     fill(body, h('div', { class: 'sync-layout' },
       zone,
       h('div', { class: 'stack' },
-        canRemember && sheetsCard(sheets, statuses),
+        canRemember && sheetsCard(),
         connectionsCard())));
   }
 
-  function sheetsCard(sheets, statuses) {
-    return h('section', { class: 'card panel' },
-      h('div', { class: 'panel-head' }, h('h2', {}, 'Your sheets')),
+  /** The remembered sheets fill in by themselves: the browser can be slow to list or check them, and the page must not wait for that. */
+  function sheetsCard() {
+    const card = h('section', { class: 'card panel' });
+    const draw = (content) => fill(card, h('div', { class: 'panel-head' }, h('h2', {}, 'Your sheets')), content);
+    draw(h('p', { class: 'muted' }, 'Loading…'));
+    listSheets().then((sheets) => draw(
       sheets.length
-        ? sheets.map((sheet, i) => {
+        ? sheets.map((sheet) => {
+          const status = h('div', { class: 'muted small' }, [sheet.syncedAt ? `Synced ${fmt.ago(sheet.syncedAt).replace('Just now', 'just now')}` : 'Not synced yet', sheet.summary].filter(Boolean).join(' · '));
+          hasChanged(sheet).then((changed) => {
+            if (changed) status.textContent = 'Changed since the last sync';
+          });
           const sync = h('button', {
             class: 'btn small call',
             type: 'button',
@@ -112,7 +115,7 @@ export async function render(root, params, ctx, isCurrent) {
             h('span', { class: 'sync-icon on' }, icon('sheet')),
             h('div', {},
               h('strong', { title: sheet.name }, sheet.name),
-              h('div', { class: 'muted small' }, statuses[i] ? 'Changed since the last sync' : [sheet.syncedAt ? `Synced ${fmt.ago(sheet.syncedAt).replace('Just now', 'just now')}` : 'Not synced yet', sheet.summary].filter(Boolean).join(' · '))),
+              status),
             h('div', { class: 'row nowrap' },
               sync,
               h('button', {
@@ -120,13 +123,14 @@ export async function render(root, params, ctx, isCurrent) {
                 type: 'button',
                 title: 'Forget this sheet',
                 'aria-label': `Forget ${sheet.name}`,
-                onclick: async () => {
+                onclick: (event) => busy(event.currentTarget, async () => {
                   await forgetSheet(sheet.name);
-                  await showStart();
-                },
+                  showStart();
+                }),
               }, icon('x', 14))));
         })
-        : h('p', { class: 'muted' }, 'Sheets you sync appear here. Next time, one click reads the latest version of the file.'));
+        : h('p', { class: 'muted' }, 'Sheets you sync appear here. Next time, one click reads the latest version of the file.')));
+    return card;
   }
 
   function connectionsCard() {
@@ -174,7 +178,7 @@ export async function render(root, params, ctx, isCurrent) {
       showReview();
     } catch (error) {
       toast(error.message, { kind: 'error' });
-      await showStart();
+      showStart();
     }
   }
 
